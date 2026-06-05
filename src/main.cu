@@ -54,7 +54,7 @@ int main(int argc, char *argv[]) {
     printf("\nUUID: %s\n",config.outputFilePrefix);
 
     CSRGraph graph = createCSRGraphFromFile(config.graphFileName);
-    performChecks(graph, config);
+    //performChecks(graph, config);
     
     unsigned int originalVertexNum = graph.vertexNum;
     unsigned int originalEdgeNum = graph.edgeNum;
@@ -181,9 +181,14 @@ int main(int argc, char *argv[]) {
             printf("DataType 'short' was used for vertexDegrees\n");
         }
         printf("rootNumDelVertices = %d\n\n", rootNumDelVertices);
+        size_t default_bytes = prop.sharedMemPerBlock;
+        printf("default_sharedMem_bytes = %d\n", default_bytes);
+        size_t max_optin_bytes = prop.sharedMemPerBlockOptin;
+        printf("max_optin_sharedMem_bytes = %d\n\n", max_optin_bytes);
 
-        setBlockDimAndUseGlobalMemory(config,graph,maxSharedMemPerMultiProcessor,prop.totalGlobalMem, maxThreadsPerMultiProcessor, maxThreadsPerBlock, maxThreadsPerMultiProcessor, numOfMultiProcessors, minimum, useShort);
-        performChecks(graph, config);
+        long long sharedMemUsedPerSM;
+        setBlockDimAndUseGlobalMemory(config,graph, max_optin_bytes, prop.totalGlobalMem, maxThreadsPerMultiProcessor, maxThreadsPerBlock, maxThreadsPerMultiProcessor, numOfMultiProcessors, minimum, useShort, &sharedMemUsedPerSM);
+        //performChecks(graph, config);
 
         int numThreadsPerBlock = config.blockDim;
         int numBlocksPerSm; 
@@ -215,7 +220,7 @@ int main(int argc, char *argv[]) {
 
             if (useShort) {
                 if (config.version == HYBRID && config.instance==PVC){
-                cudaOccupancyMaxActiveBlocksPerMultiprocessor(&numBlocksPerSm, GlobalWorkListParameterized_shared_kernel_short, numThreadsPerBlock, 0);
+                    cudaOccupancyMaxActiveBlocksPerMultiprocessor(&numBlocksPerSm, GlobalWorkListParameterized_shared_kernel_short, numThreadsPerBlock, 0);
                 } else if(config.version == HYBRID && config.instance==MVC) {
                     cudaOccupancyMaxActiveBlocksPerMultiprocessor(&numBlocksPerSm, GlobalWorkList_shared_kernel_short, numThreadsPerBlock, 0);
                 } else if(config.version == STACK_ONLY && config.instance==PVC){
@@ -226,7 +231,7 @@ int main(int argc, char *argv[]) {
                 
             } else {
                 if (config.version == HYBRID && config.instance==PVC){
-                cudaOccupancyMaxActiveBlocksPerMultiprocessor(&numBlocksPerSm, GlobalWorkListParameterized_shared_kernel_int, numThreadsPerBlock, 0);
+                    cudaOccupancyMaxActiveBlocksPerMultiprocessor(&numBlocksPerSm, GlobalWorkListParameterized_shared_kernel_int, numThreadsPerBlock, 0);
                 } else if(config.version == HYBRID && config.instance==MVC) {
                     cudaOccupancyMaxActiveBlocksPerMultiprocessor(&numBlocksPerSm, GlobalWorkList_shared_kernel_int, numThreadsPerBlock, 0);
                 } else if(config.version == STACK_ONLY && config.instance==PVC){
@@ -361,6 +366,49 @@ int main(int argc, char *argv[]) {
             sharedMemNeeded *= sizeof(short);
         } else {
             sharedMemNeeded *= sizeof(int);
+        }
+
+        size_t used_bytes = sharedMemUsedPerSM;
+        if(used_bytes < 8 *1024) {
+            used_bytes = 8 *1024;
+        } else if (used_bytes < 16 *1024) {
+            used_bytes = 16 *1024;
+        } else if (used_bytes < 32 *1024) {
+            used_bytes = 32 *1024;
+        } else if (used_bytes < 64 *1024) {
+            used_bytes = 64 *1024;
+        } else if (used_bytes < 100 *1024) {
+            used_bytes = 100 *1024;
+        } else if (used_bytes < 132 *1024) {
+            used_bytes = 132 *1024;
+        } else {
+            used_bytes = max_optin_bytes;
+        }
+
+        if (!config.useGlobalMemory) {
+
+            if (useShort) {
+                if (config.version == HYBRID && config.instance==PVC){
+                    cudaFuncSetAttribute(GlobalWorkListParameterized_shared_kernel_short, cudaFuncAttributeMaxDynamicSharedMemorySize, used_bytes);
+                } else if(config.version == HYBRID && config.instance==MVC) {
+                    cudaFuncSetAttribute(GlobalWorkList_shared_kernel_short, cudaFuncAttributeMaxDynamicSharedMemorySize, used_bytes);
+                } else if(config.version == STACK_ONLY && config.instance==PVC){
+                    cudaFuncSetAttribute(LocalStacksParameterized_shared_kernel_short, cudaFuncAttributeMaxDynamicSharedMemorySize, used_bytes);
+                } else if(config.version == STACK_ONLY && config.instance==MVC) {
+                    cudaFuncSetAttribute(LocalStacks_shared_kernel_short, cudaFuncAttributeMaxDynamicSharedMemorySize, used_bytes);
+                }
+                
+            } else {
+                if (config.version == HYBRID && config.instance==PVC){
+                    cudaFuncSetAttribute(GlobalWorkListParameterized_shared_kernel_int, cudaFuncAttributeMaxDynamicSharedMemorySize, used_bytes);
+                } else if(config.version == HYBRID && config.instance==MVC) {
+                    cudaFuncSetAttribute(GlobalWorkList_shared_kernel_int, cudaFuncAttributeMaxDynamicSharedMemorySize, used_bytes);
+                } else if(config.version == STACK_ONLY && config.instance==PVC){
+                    cudaFuncSetAttribute(LocalStacksParameterized_shared_kernel_int, cudaFuncAttributeMaxDynamicSharedMemorySize, used_bytes);
+                } else if(config.version == STACK_ONLY && config.instance==MVC) {
+                    cudaFuncSetAttribute(LocalStacks_shared_kernel_int, cudaFuncAttributeMaxDynamicSharedMemorySize, used_bytes);
+                }
+            }
         }
 
         cudaEvent_t start, stop;

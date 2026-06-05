@@ -461,7 +461,7 @@ void performChecks(CSRGraph graph, Config config)
     }
 }
 
-void setBlockDimAndUseGlobalMemory(Config &config, CSRGraph graph, int maxSharedMemPerSM, long long maxGlobalMemory, int maxNumThreadsPerSM, int maxThreadsPerBlock, int maxThreadsPerMultiProcessor, int numOfMultiProcessors, int minimum, bool useShort)
+void setBlockDimAndUseGlobalMemory(Config &config, CSRGraph graph, int maxSharedMemPerSM, long long maxGlobalMemory, int maxNumThreadsPerSM, int maxThreadsPerBlock, int maxThreadsPerMultiProcessor, int numOfMultiProcessors, int minimum, bool useShort, long long* sharedMemUsedPerSM)
 {
     int thresholdBlocksNum = maxNumThreadsPerSM*numOfMultiProcessors/maxThreadsPerBlock;
     if (config.numBlocks) {
@@ -726,15 +726,14 @@ void setBlockDimAndUseGlobalMemory(Config &config, CSRGraph graph, int maxShared
 	long long optimalBlockDim = maxBlockDim;
 	bool useSharedMem = false;
     
-    long long sharedMemPerSM;
 	for (long long blockDim = minBlockDim; blockDim <= maxBlockDim; blockDim *= 2)
 	{
 		long long maxBlocksPerSMBlockDim = maxNumThreadsPerSM / blockDim;
 		long long sharedMemNeeded = (graph.vertexNum + MAX(graph.vertexNum, 2 * blockDim))*sizeofINT_OR_SHORT
                                     + numSharedMemVariables*sizeof(int);
-		sharedMemPerSM = maxBlocksPerSMBlockDim * sharedMemNeeded;
+		*sharedMemUsedPerSM = maxBlocksPerSMBlockDim * sharedMemNeeded;
 
-		if (maxSharedMemPerSM >= sharedMemPerSM)
+		if (maxSharedMemPerSM >= *sharedMemUsedPerSM)
 		{
 			optimalBlockDim = blockDim;
 			useSharedMem = true;
@@ -778,7 +777,9 @@ void setBlockDimAndUseGlobalMemory(Config &config, CSRGraph graph, int maxShared
     }
     
     if (useSharedMem) {
-        printf("sharedMemUsed = %lld", sharedMemPerSM);
+        printf("sharedMemUsed = %lld", *sharedMemUsedPerSM);
+    } else {
+        *sharedMemUsedPerSM = (maxNumThreadsPerSM/config.blockDim) *numSharedMemVariables*sizeof(int);
     }
 
 	if (!config.userDefMemory)
