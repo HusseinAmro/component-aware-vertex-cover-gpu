@@ -19,9 +19,9 @@
 #endif
 
 #if USE_GLOBAL_MEMORY
-__global__ void FUNCTION_NAME(GlobalWorkListParameterized_global_kernel)(Stacks<INT_OR_SHORT> stacks, WorkList<INT_OR_SHORT> workList, CSRGraph graph, Counters* counters, int* first_to_dequeue_global, INT_OR_SHORT* global_memory, unsigned int * k, unsigned int * kFound, unsigned long long* NODES_PER_SM, CompArray compArray, unsigned int* compArraySize) {
+__global__ void FUNCTION_NAME(GlobalWorkListParameterized_global_kernel)(Stacks<INT_OR_SHORT> stacks, WorkList<INT_OR_SHORT> workList, CSRGraph graph, Counters* counters, int* first_to_dequeue_global, INT_OR_SHORT* global_memory, unsigned int * k, unsigned int * kFound, unsigned long long* NODES_PER_SM, CompArray compArray, unsigned int* compArraySize, unsigned int findBound) {
 #else
-__global__ void FUNCTION_NAME(GlobalWorkListParameterized_shared_kernel)(Stacks<INT_OR_SHORT> stacks, WorkList<INT_OR_SHORT> workList, CSRGraph graph, Counters* counters, int* first_to_dequeue_global, unsigned int * k, unsigned int * kFound, unsigned long long* NODES_PER_SM, CompArray compArray, unsigned int* compArraySize) {
+__global__ void FUNCTION_NAME(GlobalWorkListParameterized_shared_kernel)(Stacks<INT_OR_SHORT> stacks, WorkList<INT_OR_SHORT> workList, CSRGraph graph, Counters* counters, int* first_to_dequeue_global, unsigned int * k, unsigned int * kFound, unsigned long long* NODES_PER_SM, CompArray compArray, unsigned int* compArraySize, unsigned int findBound) {
 #endif
 
     bool condition = true;
@@ -132,9 +132,11 @@ __global__ void FUNCTION_NAME(GlobalWorkListParameterized_shared_kernel)(Stacks<
         }
         __syncthreads();
         
-        startTime(FIND_BOUND,&blockCounters);
-        findBoundaries(vertexDegrees_s, &left, &right, graph.vertexNum);
-        endTime(FIND_BOUND,&blockCounters);
+        if (findBound) {
+            startTime(FIND_BOUND,&blockCounters);
+            findBoundaries(vertexDegrees_s, &left, &right, graph.vertexNum);
+            endTime(FIND_BOUND,&blockCounters);
+        }
         
         __shared__ unsigned int currentMin_s;
         if(threadIdx.x == 0) {

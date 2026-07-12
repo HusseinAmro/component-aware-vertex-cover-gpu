@@ -26,8 +26,7 @@ static void usage()
             "\n"
             "   -o <Output File Prefix>             Used to pass the output file prefix \n"
             "                                  (unique identifier) to be used in the Results.csv \n"
-            "                                  directory and the filenames of the data files \n"
-            "                                  outputed in Counters/ and NODES_PER_SM/ .\n"
+            "                                  directory. \n"
             "                                  - Default : 1\n"
             "\n"
             "   -i <Instance>                       Used to set the instance, minimum vertex cover\n"
@@ -79,11 +78,21 @@ static void usage()
             "                                  by the code according to the abilities of the\n"
             "                                  gpu and the size of the graph.\n"
             "\n"
-            "   -c <CompArray Size>               Used to set the size of the compArray for \n"
+            "   -c <CompArray Size>                 Used to set the size of the compArray for \n"
             "                                  the Hybrid version. Must be an Integer between \n"
             "                                  3 and 1,000,000,000 (1_Billion).\n"
             "                                  Enter 0 for not using component method.\n"
             "                                  -Default: 700,000,000 (700_Million).\n"
+            "\n"
+            "   -r <Reduce and Induce>              Used to determine if the code should use \n"
+            "                                  the reduce and induce optimization. It is either \n"
+            "                                  0 or 1. If not provided by the user, the default \n"
+            "                                  value is 1.\n"
+            "\n"
+            "   -z <Find Bound>                     Used to determine if the code should use \n"
+            "                                  the bounding non-zero entries optimization. It is \n"
+            "                                  either 0 or 1. If not provided by the user, the \n"
+            "                                  default value is 1.\n"
             "\n"
             "\n");
 }
@@ -184,6 +193,8 @@ struct Config
     const char *outputFilePrefix;
     const char *graphFileName;
     long long compArraySize;
+    unsigned int reduceInduce;
+    unsigned int findBound;
 };
 
 static Config parseArgs(int argc, char **argv)
@@ -202,9 +213,11 @@ static Config parseArgs(int argc, char **argv)
     config.outputFilePrefix = "1";
     config.graphFileName = "GraphInput.txt";
     config.compArraySize = 700000000;
+    config.reduceInduce = 1;
+    config.findBound = 1;
 
     int opt;
-    while ((opt = getopt(argc, argv, "v:f:o:i:k:q:t:d:b:g:n:c:h")) >= 0)
+    while ((opt = getopt(argc, argv, "v:f:o:i:k:q:t:d:b:g:n:c:r:z:h")) >= 0)
     {
         switch (opt)
         {
@@ -244,6 +257,12 @@ static Config parseArgs(int argc, char **argv)
             break;
         case 'c':
             config.compArraySize = atoi(optarg);
+            break;
+        case 'r':
+            config.reduceInduce = atoi(optarg);
+            break;
+        case 'z':
+            config.findBound = atoi(optarg);
             break;
         case 'h':
             usage();

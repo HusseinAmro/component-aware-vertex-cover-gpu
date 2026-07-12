@@ -19,9 +19,9 @@
 #endif
 
 #if USE_GLOBAL_MEMORY
-__global__ void FUNCTION_NAME(GlobalWorkList_global_kernel)(Stacks<INT_OR_SHORT> stacks, unsigned int * minimum, WorkList<INT_OR_SHORT> workList, CSRGraph graph, Counters* counters, int* first_to_dequeue_global, INT_OR_SHORT* global_memory, unsigned long long* NODES_PER_SM, CompArray compArray, unsigned int* compArraySize) {
+__global__ void FUNCTION_NAME(GlobalWorkList_global_kernel)(Stacks<INT_OR_SHORT> stacks, unsigned int * minimum, WorkList<INT_OR_SHORT> workList, CSRGraph graph, Counters* counters, int* first_to_dequeue_global, INT_OR_SHORT* global_memory, unsigned long long* NODES_PER_SM, CompArray compArray, unsigned int* compArraySize, unsigned int findBound, unsigned int* numBranches, unsigned int* numBranchesFreq) {
 #else
-__global__ void FUNCTION_NAME(GlobalWorkList_shared_kernel)(Stacks<INT_OR_SHORT> stacks, unsigned int * minimum, WorkList<INT_OR_SHORT> workList, CSRGraph graph, Counters* counters, int* first_to_dequeue_global, unsigned long long* NODES_PER_SM, CompArray compArray, unsigned int* compArraySize) {
+__global__ void FUNCTION_NAME(GlobalWorkList_shared_kernel)(Stacks<INT_OR_SHORT> stacks, unsigned int * minimum, WorkList<INT_OR_SHORT> workList, CSRGraph graph, Counters* counters, int* first_to_dequeue_global, unsigned long long* NODES_PER_SM, CompArray compArray, unsigned int* compArraySize, unsigned int findBound, unsigned int* numBranches, unsigned int* numBranchesFreq) {
 #endif
 
     // For Evaluation Purposes
@@ -31,12 +31,14 @@ __global__ void FUNCTION_NAME(GlobalWorkList_shared_kernel)(Stacks<INT_OR_SHORT>
     initializeCounters(&blockCounters);
     
     // For Evaluation Purposes
-    //__shared__ long long startingTime;
-    //__shared__ bool timeOut;
-    //if (threadIdx.x==0) {
-    //    startingTime = clock64();
-    //    timeOut = false;
-    //}
+    #if RUN_KILL_TIMEOUT
+    __shared__ long long startingTime;
+    __shared__ bool timeOut;
+    if (threadIdx.x==0) {
+        startingTime = clock64();
+        timeOut = false;
+    }
+    #endif
 
     #if USE_COUNTERS
         __shared__ unsigned int sm_id;
@@ -167,9 +169,11 @@ __global__ void FUNCTION_NAME(GlobalWorkList_shared_kernel)(Stacks<INT_OR_SHORT>
         }
         __syncthreads();
         
-        startTime(FIND_BOUND,&blockCounters);
-        findBoundaries(vertexDegrees_s, &left, &right, graph.vertexNum);
-        endTime(FIND_BOUND,&blockCounters);
+        if (findBound) {
+            startTime(FIND_BOUND,&blockCounters);
+            findBoundaries(vertexDegrees_s, &left, &right, graph.vertexNum);
+            endTime(FIND_BOUND,&blockCounters);
+        }
 
         __shared__ unsigned int minimum_s;
         if(threadIdx.x == 0) {
@@ -184,20 +188,23 @@ __global__ void FUNCTION_NAME(GlobalWorkList_shared_kernel)(Stacks<INT_OR_SHORT>
                 right = graph.vertexNum-1;
             }
             
-            
             // For Evaluation Purposes
-            //if (clock64() - startingTime > 25000000000000) {
-            //    timeOut = true;
-            //}
+            #if RUN_KILL_TIMEOUT
+            if (clock64() - startingTime > 25000000000000) {
+                timeOut = true;
+            }
+            #endif
         }
         __syncthreads();
-        
+
         // For Evaluation Purposes
-        //if (timeOut) {
-        //    stackTop = -1;
-        //    dequeueOrPopNextItr = true;
-        //    continue;
-        //}
+        #if RUN_KILL_TIMEOUT
+        if (timeOut) {
+            stackTop = -1;
+            dequeueOrPopNextItr = true;
+            continue;
+        }
+        #endif
 
         unsigned int iterationCounter = 0, numDeletedVerticesLeaf, numDeletedVerticesTriangle, numDeletedVerticesHighDegree;
         do {
@@ -295,6 +302,13 @@ __global__ void FUNCTION_NAME(GlobalWorkList_shared_kernel)(Stacks<INT_OR_SHORT>
             unsigned int maxVertex;
             INT_OR_SHORT maxDegree;
             if (isComponents>1) {
+                #if COUNT_BRANCHING_ON_COMPONENTS
+                if (threadIdx.x==0) {
+                   atomicAdd(numBranches, 1);
+                   atomicAdd(&numBranchesFreq[isComponents], 1);
+                }
+                __syncthreads();
+                #endif
                 dequeueOrPopNextItr = true;
                 __syncthreads();
 

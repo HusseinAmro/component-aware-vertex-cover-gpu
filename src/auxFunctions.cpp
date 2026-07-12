@@ -8,6 +8,7 @@
 #include <assert.h>
 #include <time.h>
 #include <cstring>
+#include <sys/stat.h>
 
 #define MIN(a, b) (((a) < (b)) ? (a) : (b))
 #define MAX(a, b) (((a) > (b)) ? (a) : (b))
@@ -461,7 +462,7 @@ void performChecks(CSRGraph graph, Config config)
     }
 }
 
-void setBlockDimAndUseGlobalMemory(Config &config, CSRGraph graph, int maxSharedMemPerSM, long long maxGlobalMemory, int maxNumThreadsPerSM, int maxThreadsPerBlock, int maxThreadsPerMultiProcessor, int numOfMultiProcessors, int minimum, bool useShort, long long* sharedMemUsedPerSM)
+void setBlockDimAndUseGlobalMemory(Config &config, CSRGraph graph, int maxSharedMemPerSM, long long maxGlobalMemory, int maxNumThreadsPerSM, int maxThreadsPerBlock, int maxThreadsPerMultiProcessor, int numOfMultiProcessors, int minimum, bool useShort, size_t alreadyUsedSharedMemPerBlock)
 {
     int thresholdBlocksNum = maxNumThreadsPerSM*numOfMultiProcessors/maxThreadsPerBlock;
     if (config.numBlocks) {
@@ -519,7 +520,6 @@ void setBlockDimAndUseGlobalMemory(Config &config, CSRGraph graph, int maxShared
         )*(long long)numBlocks;
 	}
 
-	int numSharedMemVariables = 100;
 	long long globalListSize;
     long long totalCompArraySize;
 	if (config.version == HYBRID)
@@ -543,6 +543,14 @@ void setBlockDimAndUseGlobalMemory(Config &config, CSRGraph graph, int maxShared
 		globalListSize = 0;
         totalCompArraySize = 0;
 	}
+
+    // Using compArraySize of 200,000,000 for the default reported case (when config.reduceInduce==0)
+    if (config.reduceInduce==0) {
+        if(config.compArraySize==700000000) {
+            config.compArraySize = 200000000;
+            totalCompArraySize = (long long)config.compArraySize*(long long)(3*sizeof(int));
+        }
+    }
 
 	long long consumedGlobalMem = (long long)(1024 * 1024 * 1024 * 2.5) + globalListSize + totalCompArraySize;
 	long long availableGlobalMem = maxGlobalMemory - consumedGlobalMem;
@@ -571,13 +579,39 @@ void setBlockDimAndUseGlobalMemory(Config &config, CSRGraph graph, int maxShared
             }
             exit(0);
         }
+        if(config.reduceInduce==0) {
+            config.globalListSize= 524288;
+            while (config.globalListSize>0) {
+                config.globalListSize = config.globalListSize/2;
+                globalListSize = (long long)config.globalListSize * (long long)(graph.vertexNum + 2) * (long long)sizeofINT_OR_SHORT;
+                consumedGlobalMem = (long long)(1024 * 1024 * 1024 * 2.5) + globalListSize + totalCompArraySize;
+                availableGlobalMem = maxGlobalMemory - consumedGlobalMem;
+                maxNumBlocksGlobalMem =
+                    MIN((long long)availableGlobalMem / (
+                        (long long)(minimum+1)*(
+                            (long long)(graph.vertexNum)*(long long)sizeofINT_OR_SHORT
+                            + (long long)(2)*(long long)sizeof(int)
+                            + (long long)sizeof(bool)
+                        )
+                    ), maxNumThreadsPerSM * numOfMultiProcessors / 64);
+                if (maxNumBlocksGlobalMem>=1) {
+                    break;
+                }
+                if (config.globalListSize==0) {
+                    if (config.compArraySize>0) {
+                        fprintf(stderr, "\nPlease choose a compArray Size smaller than : %lld \n", config.compArraySize);
+                    } else {
+                        fprintf(stderr, "\nCan't fit in current GPU memory!\n");
+                    }
+                    exit(0);
+                }
+            }
+        }
 	}
     
     if ((long long)(consumedGlobalMem + minStackSize) > maxGlobalMemory)
 	{
-        if (config.version == STACK_ONLY) {
-            config.numBlocks = maxNumBlocksGlobalMem;
-        } else if (config.globalListSize>-1) {
+        if (config.version == STACK_ONLY || config.globalListSize>-1 || config.reduceInduce==0) {
             config.numBlocks = maxNumBlocksGlobalMem;
         } else {
             
@@ -716,24 +750,27 @@ void setBlockDimAndUseGlobalMemory(Config &config, CSRGraph graph, int maxShared
     }
     maxNumBlocks = MIN(maxNumBlocks, maxNumBlocksGlobalMem);
 
-    printf("globalListSize = %d\n", config.globalListSize);
-    printf("compArraySize = %lld\n\n", config.compArraySize);
-    printf("maxNumBlocksGlobalMem = %lld\n",maxNumBlocksGlobalMem);
-    printf("minBlockDim = %lld\n",minBlockDim);
-    printf("maxNumBlocks = %d\n",maxNumBlocks);
+    if (config.version == HYBRID) {
+        printf("globalListSize = %d\n", config.globalListSize);
+        printf("compArraySize = %lld\n", config.compArraySize);
+    }
+    //printf("maxNumBlocksGlobalMem = %lld\n",maxNumBlocksGlobalMem);
+    //printf("minBlockDim = %lld\n",minBlockDim);
+    //printf("maxNumBlocks = %d\n",maxNumBlocks);
 
 	long long maxBlockDim = 1024;
 	long long optimalBlockDim = maxBlockDim;
 	bool useSharedMem = false;
     
+    long long sharedMemPerSM;
 	for (long long blockDim = minBlockDim; blockDim <= maxBlockDim; blockDim *= 2)
 	{
 		long long maxBlocksPerSMBlockDim = maxNumThreadsPerSM / blockDim;
 		long long sharedMemNeeded = (graph.vertexNum + MAX(graph.vertexNum, 2 * blockDim))*sizeofINT_OR_SHORT
-                                    + numSharedMemVariables*sizeof(int);
-		*sharedMemUsedPerSM = maxBlocksPerSMBlockDim * sharedMemNeeded;
+                                     + alreadyUsedSharedMemPerBlock;
+		sharedMemPerSM = maxBlocksPerSMBlockDim * sharedMemNeeded;
 
-		if (maxSharedMemPerSM >= *sharedMemUsedPerSM)
+		if (maxSharedMemPerSM >= sharedMemPerSM)
 		{
 			optimalBlockDim = blockDim;
 			useSharedMem = true;
@@ -741,8 +778,8 @@ void setBlockDimAndUseGlobalMemory(Config &config, CSRGraph graph, int maxShared
 		}
 	}
 
-	printf("\nOptimal BlockDim : %lld\n", optimalBlockDim);
-	fflush(stdout);
+	//printf("\nOptimal BlockDim : %lld\n", optimalBlockDim);
+	//fflush(stdout);
 
 	if (config.blockDim==0)
 	{
@@ -773,21 +810,19 @@ void setBlockDimAndUseGlobalMemory(Config &config, CSRGraph graph, int maxShared
             fprintf(stderr, "\nCannot use shared memory with this configuration, please choose a greater blockDim/less numBlocks.\n");
             exit(0);
         }
-        printf("\nTo use shared memory choose a greater blockDim.\n");
+        printf("To use shared memory choose a greater blockDim.\n");
     }
     
-    if (useSharedMem) {
-        printf("sharedMemUsed = %lld", *sharedMemUsedPerSM);
-    } else {
-        *sharedMemUsedPerSM = (maxNumThreadsPerSM/config.blockDim) *numSharedMemVariables*sizeof(int);
-    }
-
 	if (!config.userDefMemory)
 	{
 		config.useGlobalMemory = !useSharedMem;
-        printf("\nUse Shared Mem : %d\n", useSharedMem);
+        printf("Use Shared Mem : %d\n", useSharedMem);
 	} else {
-        printf("\nUse Shared Mem : %d\n", !config.useGlobalMemory);
+        printf("Use Shared Mem : %d\n", !config.useGlobalMemory);
+    }
+
+    if (useSharedMem) {
+        printf("sharedMemUsed = %lld\n", sharedMemPerSM);
     }
 }
 
@@ -797,6 +832,7 @@ void printResults(Config config, unsigned int maxApprox, unsigned int edgeApprox
 	char outputFilename[500];
 	strcpy(outputFilename, "Results/Results.csv");
 
+    mkdir("Results", 0777);
 	FILE *output_file = fopen(outputFilename, "a");
 
 	fprintf(
@@ -814,6 +850,7 @@ void printResults(Config config, unsigned int maxApprox, unsigned int edgeApprox
 	char outputFilename[500];
 	strcpy(outputFilename, "Results/Results.csv");
 
+    mkdir("Results", 0777);
 	FILE *output_file = fopen(outputFilename, "a");
 
 	fprintf(
@@ -823,4 +860,49 @@ void printResults(Config config, unsigned int maxApprox, unsigned int edgeApprox
 		edgeApprox, timeEdge, minimum, config.k, k_found, timeMin * 1000);
 
 	fclose(output_file);
+}
+
+void printNumBranchesInFile(Config config, unsigned int numBranches_h, unsigned int *numBranchesFreq_h, unsigned int numVertices)
+{
+    char filename[100];
+    strcpy(filename,config.graphFileName);
+
+    char * token = strtok(filename, "/");
+    // loop through the string to extract all other tokens
+    char * outputfile;
+    while( token != NULL ) {
+        outputfile = token;
+        token = strtok(NULL, "/");
+    }
+
+    char outputFilename[500];
+    strcpy(outputFilename,"Num_Branches/Num_Branches_");
+    strcat(outputFilename,outputfile);
+
+    mkdir("Num_Branches", 0777);
+    FILE *output_file = fopen(outputFilename, "w");
+
+    fprintf(output_file, "Branches on components: %u\n\n", numBranches_h);
+    fprintf(output_file, "Components per branch { number of components: frequency }\n\n");
+
+    fprintf(output_file, "{");
+    bool first = true;
+
+    for (unsigned int i = 0; i < numVertices; ++i)
+    {
+        if (numBranchesFreq_h[i] != 0)
+        {
+            if (!first)
+            {
+                fprintf(output_file, ";");
+            }
+
+            fprintf(output_file, "%u: %u", i, numBranchesFreq_h[i]);
+            first = false;
+        }
+    }
+
+    fprintf(output_file, "}\n");
+
+    fclose(output_file);
 }

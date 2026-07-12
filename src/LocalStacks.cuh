@@ -18,9 +18,9 @@
 #endif
 
 #if USE_GLOBAL_MEMORY
-__global__ void FUNCTION_NAME(LocalStacks_global_kernel)(Stacks<INT_OR_SHORT> stacks, CSRGraph graph, unsigned int * minimum, INT_OR_SHORT* global_memory, Counters* counters, unsigned int * pathCounter, unsigned long long* NODES_PER_SM, int startingDepth) {
+__global__ void FUNCTION_NAME(LocalStacks_global_kernel)(Stacks<INT_OR_SHORT> stacks, CSRGraph graph, unsigned int * minimum, INT_OR_SHORT* global_memory, Counters* counters, unsigned int * pathCounter, unsigned long long* NODES_PER_SM, int startingDepth, unsigned int findBound) {
 #else
-__global__ void FUNCTION_NAME(LocalStacks_shared_kernel)(Stacks<INT_OR_SHORT> stacks, CSRGraph graph, unsigned int * minimum, Counters* counters, unsigned int * pathCounter, unsigned long long* NODES_PER_SM, int startingDepth) {
+__global__ void FUNCTION_NAME(LocalStacks_shared_kernel)(Stacks<INT_OR_SHORT> stacks, CSRGraph graph, unsigned int * minimum, Counters* counters, unsigned int * pathCounter, unsigned long long* NODES_PER_SM, int startingDepth, unsigned int findBound) {
 #endif
 
     Counters blockCounters;
@@ -83,9 +83,11 @@ __global__ void FUNCTION_NAME(LocalStacks_shared_kernel)(Stacks<INT_OR_SHORT> st
             }
             __syncthreads();
             if (k > 0) {
-                startTime(FIND_BOUND,&blockCounters);
-                findBoundaries(vertexDegrees_s, &left, &right, graph.vertexNum);
-                endTime(FIND_BOUND,&blockCounters);
+                if (findBound) {
+                    startTime(FIND_BOUND,&blockCounters);
+                    findBoundaries(vertexDegrees_s, &left, &right, graph.vertexNum);
+                    endTime(FIND_BOUND,&blockCounters);
+                }
             } else {
                 if(threadIdx.x == 0) {
                     left = 0;
@@ -250,10 +252,12 @@ __global__ void FUNCTION_NAME(LocalStacks_shared_kernel)(Stacks<INT_OR_SHORT> st
                     right = 0;
                 }
                 __syncthreads();
-
-                startTime(FIND_BOUND,&blockCounters);
-                findBoundaries(vertexDegrees_s, &left, &right, graph.vertexNum);
-                endTime(FIND_BOUND,&blockCounters);
+                
+                if (findBound) {
+                    startTime(FIND_BOUND,&blockCounters);
+                    findBoundaries(vertexDegrees_s, &left, &right, graph.vertexNum);
+                    endTime(FIND_BOUND,&blockCounters);
+                }
 
                 //reduction rule
                 __shared__ unsigned int minimum_s;

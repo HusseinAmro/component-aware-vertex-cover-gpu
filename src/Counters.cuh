@@ -2,6 +2,7 @@
 #define COUNTERS_H
 
 #include <string.h>
+#include <sys/stat.h>
 #include "config.h"
 
 enum CounterName { ENQUEUE=0, DEQUEUE, FIND_BOUND, LEAF_REDUCTION, HIGH_DEGREE_REDUCTION, TRIANGLE_REDUCTION, COMP_SEARCH, MAX_DEGREE, NUM_EDGES, PREPARE_LEFT_CHILD, PREPARE_RIGHT_CHILD, PUSH_TO_STACK, POP_FROM_STACK, TERMINATE, MAX_DEPTH, NUM_COUNTERS };
@@ -47,7 +48,7 @@ static __device__ void endTime(CounterName counterName, Counters* counters) {
 #endif
 }
 
-void printCountersInFile(Config config, Counters * counters_d, unsigned int numBlocks){
+void printCountersInFile(Config config, Counters * counters_d, unsigned int numBlocks, double reduceAndInduceTime, double kernelTime){
 
     Counters * counters;
     counters = (Counters *)malloc(sizeof(Counters)*numBlocks);
@@ -66,10 +67,9 @@ void printCountersInFile(Config config, Counters * counters_d, unsigned int numB
 
     char outputFilename[500];
     strcpy(outputFilename,"Counters/Counters_");
-    strcat(outputFilename,config.outputFilePrefix);
-    strcat(outputFilename,"_");
     strcat(outputFilename,outputfile);
 
+    mkdir("Counters", 0777);
     FILE *output_file = fopen(outputFilename, "w"); 
 
     fprintf(output_file,"BLOCK_NO,Add to worklist,Remove from worklist,Find boundaries,Degree-one rule,High-degree rule,Degree-two-triangle rule,Components search,Find max degree vertex,Stopping condition,Remove max-degree vertex,Remove neighbors of max-degree vertex,Push to stack,Pop from stack,Terminate,MAX_DEPTH\n");
@@ -81,6 +81,10 @@ void printCountersInFile(Config config, Counters * counters_d, unsigned int numB
         }
         fprintf(output_file,"\n");
     }
+
+    fprintf(output_file, "\n");
+    fprintf(output_file, "Reduce and Induce time: %fms\n", reduceAndInduceTime);
+    fprintf(output_file, "Kernel time: %fms\n", kernelTime);
 
     free(counters);
     fclose(output_file);
@@ -111,11 +115,10 @@ void printNodesPerSM(Config config, unsigned long long * NODES_PER_SM,  int numO
 
     char outputFilename[500];
     strcpy(outputFilename,"NODES_PER_SM/NODES_PER_SM_");
-    strcat(outputFilename,config.outputFilePrefix);
-    strcat(outputFilename,"_");
     strcat(outputFilename,outputfile);
 
-    FILE *output_file = fopen(outputFilename, "w"); 
+    mkdir("NODES_PER_SM", 0777);
+    FILE *output_file = fopen(outputFilename, "w");
 
 	for(unsigned int i = 0;i<numOfSMs;++i){
 		char str[100] = "SM_";

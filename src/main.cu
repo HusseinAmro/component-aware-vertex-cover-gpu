@@ -50,11 +50,11 @@ using namespace std;
 int main(int argc, char *argv[]) {
 
     Config config = parseArgs(argc,argv);
-    printf("\nGraph file: %s",config.graphFileName);
-    printf("\nUUID: %s\n",config.outputFilePrefix);
+    printf("\nGraph file: %s\n",config.graphFileName);
+    //printf("\nUUID: %s\n",config.outputFilePrefix);
 
     CSRGraph graph = createCSRGraphFromFile(config.graphFileName);
-    //performChecks(graph, config);
+    performChecks(graph, config);
     
     unsigned int originalVertexNum = graph.vertexNum;
     unsigned int originalEdgeNum = graph.edgeNum;
@@ -88,47 +88,51 @@ int main(int argc, char *argv[]) {
         minimum = k+1;
     }
 
-    int* reducedRootVertexDegrees = (int*)malloc(sizeof(int)*graph.vertexNum);
+    printf("\nOriginal graph size = %d\n", graph.vertexNum);
+
     unsigned int reducedRootNumDelVertices = 0;
     unsigned int rootNumDelVertices = 0;
     unsigned int maxDegree = 0;
-    
-    if(config.instance == PVC) {
-        begin = std::chrono::system_clock::now();
-        seqRootReduction(graph, k+1, reducedRootVertexDegrees, &reducedRootNumDelVertices, &maxDegree);
-        rootNumDelVertices = reducedRootNumDelVertices;
-        if (reducedRootNumDelVertices>=0 && reducedRootNumDelVertices<k) {
-            maxDegree = 0;
-            graph = shrinkCSRGraph(graph, reducedRootVertexDegrees, &maxDegree);
-            k -= reducedRootNumDelVertices;
-            minimum = k+1;
+    if (config.reduceInduce) {
+        int* reducedRootVertexDegrees = (int*)malloc(sizeof(int)*graph.vertexNum);
+
+        if(config.instance == PVC) {
+            begin = std::chrono::system_clock::now();
+            seqRootReduction(graph, k+1, reducedRootVertexDegrees, &reducedRootNumDelVertices, &maxDegree);
+            rootNumDelVertices = reducedRootNumDelVertices;
+            if (reducedRootNumDelVertices>=0 && reducedRootNumDelVertices<k) {
+                maxDegree = 0;
+                graph = shrinkCSRGraph(graph, reducedRootVertexDegrees, &maxDegree);
+                k -= reducedRootNumDelVertices;
+                minimum = k+1;
+            } else {
+                reducedRootNumDelVertices = 0;
+            }
+            end = std::chrono::system_clock::now();
         } else {
-            reducedRootNumDelVertices = 0;
+            begin = std::chrono::system_clock::now();
+
+            seqRootReduction(graph, minimum, reducedRootVertexDegrees, &reducedRootNumDelVertices, &maxDegree);
+            rootNumDelVertices = reducedRootNumDelVertices;
+            if (reducedRootNumDelVertices>=0 && reducedRootNumDelVertices<minimum) {
+                maxDegree = 0;
+                graph = shrinkCSRGraph(graph, reducedRootVertexDegrees, &maxDegree);
+                minimum -= reducedRootNumDelVertices;
+            } else {
+                reducedRootNumDelVertices = 0;
+            }
+
+            end = std::chrono::system_clock::now(); 
         }
-        end = std::chrono::system_clock::now();
-    } else {
-        begin = std::chrono::system_clock::now();
-        
-        seqRootReduction(graph, minimum, reducedRootVertexDegrees, &reducedRootNumDelVertices, &maxDegree);
-        rootNumDelVertices = reducedRootNumDelVertices;
-        if (reducedRootNumDelVertices>=0 && reducedRootNumDelVertices<minimum) {
-            maxDegree = 0;
-            graph = shrinkCSRGraph(graph, reducedRootVertexDegrees, &maxDegree);
-            minimum -= reducedRootNumDelVertices;
-        } else {
-            reducedRootNumDelVertices = 0;
-        }
-        
-        end = std::chrono::system_clock::now(); 
+        free(reducedRootVertexDegrees);
+        printf("Induced graph size = %d\n", graph.vertexNum);
+
+        elapsed_seconds_shrink = end - begin;
+        printf("Reduce and Induce time : %fs\n",(elapsed_seconds_shrink).count());
     }
-    free(reducedRootVertexDegrees);
-    printf("\nInduced graph size = %d\n", graph.vertexNum);
-    
-    elapsed_seconds_shrink = end - begin;
-    printf("Reduce&Shrink time : %fs\n",(elapsed_seconds_shrink).count());
 
     if(config.version == SEQUENTIAL) {
-        printf("\nrootNumDelVertices = %d\n", rootNumDelVertices);
+        //printf("\nrootNumDelVertices = %d\n", rootNumDelVertices);
         if(config.instance == PVC){
             begin = std::chrono::system_clock::now();
             SequentialParameterized(graph, k, &kFound);
@@ -148,13 +152,13 @@ int main(int argc, char *argv[]) {
             printResults(config, RemoveMaxMinimum, RemoveEdgeMinimum, elapsed_seconds_max.count(), elapsed_seconds_edge.count(), minimum, (elapsed_seconds_mvc+elapsed_seconds_shrink).count(), originalVertexNum, originalEdgeNum, kFound);
         }
 
-        printf("\nElapsed time: %fs",(elapsed_seconds_mvc+elapsed_seconds_shrink).count());
+        printf("\nElapsed time: %fs\n",(elapsed_seconds_mvc+elapsed_seconds_shrink).count());
     } else {
         cudaDeviceSynchronize();
 
         cudaDeviceProp prop;
         cudaGetDeviceProperties(&prop, 0);
-        printf("\nDevice name: %s\n\n", prop.name);
+        printf("\nDevice name: %s\n", prop.name);
 
         int numOfMultiProcessors;
         cudaDeviceGetAttribute(&numOfMultiProcessors,cudaDevAttrMultiProcessorCount,0);
@@ -170,25 +174,52 @@ int main(int argc, char *argv[]) {
 
         int maxSharedMemPerMultiProcessor;
         cudaDeviceGetAttribute(&maxSharedMemPerMultiProcessor,cudaDevAttrMaxSharedMemoryPerMultiprocessor,0);
-        printf("MaxSharedMemPerMultiProcessor : %d\n",maxSharedMemPerMultiProcessor);
+        printf("MaxSharedMemPerMultiProcessor : %d\n\n",maxSharedMemPerMultiProcessor);
         
-        bool useShort = true;
-        printf("\nMaxDegree = %d\n", maxDegree);
-        if (maxDegree>32767) {
-            printf("DataType 'int' was used for vertexDegrees\n\n");
-            useShort = false;
-        } else {
-            printf("DataType 'short' was used for vertexDegrees\n");
+        bool useShort = false;
+        if (config.reduceInduce) {
+            //printf("\nMaxDegree = %d\n", maxDegree);
+            if (maxDegree>32767) {
+                printf("DataType 'int' was used for vertexDegrees\n");
+                useShort = false;
+            } else {
+                printf("DataType 'short' was used for vertexDegrees\n");
+                useShort = true;
+            }
+            //printf("rootNumDelVertices = %d\n\n", rootNumDelVertices);
         }
-        printf("rootNumDelVertices = %d\n\n", rootNumDelVertices);
-        size_t default_bytes = prop.sharedMemPerBlock;
-        printf("default_sharedMem_bytes = %d\n", default_bytes);
-        size_t max_optin_bytes = prop.sharedMemPerBlockOptin;
-        printf("max_optin_sharedMem_bytes = %d\n\n", max_optin_bytes);
 
-        long long sharedMemUsedPerSM;
-        setBlockDimAndUseGlobalMemory(config,graph, max_optin_bytes, prop.totalGlobalMem, maxThreadsPerMultiProcessor, maxThreadsPerBlock, maxThreadsPerMultiProcessor, numOfMultiProcessors, minimum, useShort, &sharedMemUsedPerSM);
-        //performChecks(graph, config);
+        cudaFuncAttributes attr;
+        if (useShort) {
+            if (config.version == HYBRID && config.instance==PVC){
+            cudaFuncGetAttributes(&attr, GlobalWorkListParameterized_shared_kernel_short);
+            } else if(config.version == HYBRID && config.instance==MVC) {
+                cudaFuncGetAttributes(&attr, GlobalWorkList_shared_kernel_short);
+            } else if(config.version == STACK_ONLY && config.instance==PVC){
+                cudaFuncGetAttributes(&attr, LocalStacksParameterized_shared_kernel_short);
+            } else if(config.version == STACK_ONLY && config.instance==MVC) {
+                cudaFuncGetAttributes(&attr, LocalStacks_shared_kernel_short);
+            }
+
+        } else {
+            if (config.version == HYBRID && config.instance==PVC){
+            cudaFuncGetAttributes(&attr, GlobalWorkListParameterized_shared_kernel_int);
+            } else if(config.version == HYBRID && config.instance==MVC) {
+                cudaFuncGetAttributes(&attr, GlobalWorkList_shared_kernel_int);
+            } else if(config.version == STACK_ONLY && config.instance==PVC){
+                cudaFuncGetAttributes(&attr, LocalStacksParameterized_shared_kernel_int);
+            } else if(config.version == STACK_ONLY && config.instance==MVC) {
+                cudaFuncGetAttributes(&attr, LocalStacks_shared_kernel_int);
+            }
+        }
+
+        int computeCapability = prop.major*10 + prop.minor;
+        size_t reservedSharedMemPerBlock = computeCapability >= 80 ? 1024 : 0;
+        size_t staticSharedBytes = attr.sharedSizeBytes;
+        size_t alreadyUsedSharedMemPerBlock = staticSharedBytes + reservedSharedMemPerBlock;
+
+        setBlockDimAndUseGlobalMemory(config,graph,maxSharedMemPerMultiProcessor,prop.totalGlobalMem, maxThreadsPerMultiProcessor, maxThreadsPerBlock, maxThreadsPerMultiProcessor, numOfMultiProcessors, minimum, useShort, alreadyUsedSharedMemPerBlock);
+        performChecks(graph, config);
 
         int numThreadsPerBlock = config.blockDim;
         int numBlocksPerSm; 
@@ -220,7 +251,7 @@ int main(int argc, char *argv[]) {
 
             if (useShort) {
                 if (config.version == HYBRID && config.instance==PVC){
-                    cudaOccupancyMaxActiveBlocksPerMultiprocessor(&numBlocksPerSm, GlobalWorkListParameterized_shared_kernel_short, numThreadsPerBlock, 0);
+                cudaOccupancyMaxActiveBlocksPerMultiprocessor(&numBlocksPerSm, GlobalWorkListParameterized_shared_kernel_short, numThreadsPerBlock, 0);
                 } else if(config.version == HYBRID && config.instance==MVC) {
                     cudaOccupancyMaxActiveBlocksPerMultiprocessor(&numBlocksPerSm, GlobalWorkList_shared_kernel_short, numThreadsPerBlock, 0);
                 } else if(config.version == STACK_ONLY && config.instance==PVC){
@@ -231,7 +262,7 @@ int main(int argc, char *argv[]) {
                 
             } else {
                 if (config.version == HYBRID && config.instance==PVC){
-                    cudaOccupancyMaxActiveBlocksPerMultiprocessor(&numBlocksPerSm, GlobalWorkListParameterized_shared_kernel_int, numThreadsPerBlock, 0);
+                cudaOccupancyMaxActiveBlocksPerMultiprocessor(&numBlocksPerSm, GlobalWorkListParameterized_shared_kernel_int, numThreadsPerBlock, 0);
                 } else if(config.version == HYBRID && config.instance==MVC) {
                     cudaOccupancyMaxActiveBlocksPerMultiprocessor(&numBlocksPerSm, GlobalWorkList_shared_kernel_int, numThreadsPerBlock, 0);
                 } else if(config.version == STACK_ONLY && config.instance==PVC){
@@ -254,7 +285,7 @@ int main(int argc, char *argv[]) {
             if (config.startingDepth==-1) {
                 config.startingDepth = floor(log2((double)tempNumBlocks));
             }
-            printf("\nstartingDepth : %d\n",config.startingDepth);
+            printf("startingDepth : %d\n",config.startingDepth);
         }
         printf("\nOur Config :\n");
 
@@ -278,6 +309,22 @@ int main(int argc, char *argv[]) {
             cudaMemcpy(NODES_PER_SM_d, NODES_PER_SM, numOfMultiProcessors*sizeof(unsigned long long), cudaMemcpyHostToDevice);
         #endif
 
+        //Allocate COUNT_BRANCHING_ON_COMPONENTS
+        unsigned int * numBranches_d;
+        unsigned int * numBranchesFreq_d;
+        #if COUNT_BRANCHING_ON_COMPONENTS
+        unsigned int numBranches_h = 0;
+        cudaMalloc((void**) &numBranches_d, sizeof(unsigned int));
+        cudaMemset(numBranches_d, 0, sizeof(unsigned int));
+        
+        unsigned int * numBranchesFreq_h = (unsigned int*)malloc(graph.vertexNum*sizeof(unsigned int));
+        for(unsigned int i=0; i<graph.vertexNum; ++i) {
+           numBranchesFreq_h[i] = 0;
+        }
+        cudaMalloc((void**) &numBranchesFreq_d, sizeof(unsigned int)*graph.vertexNum);
+        cudaMemset(numBranchesFreq_d, 0, sizeof(unsigned int) * graph.vertexNum);
+        #endif
+
         // Allocate GPU graph
         CSRGraph graph_d = allocateGraph(graph);
 
@@ -293,8 +340,11 @@ int main(int argc, char *argv[]) {
         // Allocate GPU CompArray
         CompArray compArray_d;
         unsigned int compArraySize = config.compArraySize;
+        unsigned int * compArraySize_d;
         if(config.version == HYBRID) {
             compArray_d = allocateCompArray(compArraySize);
+            cudaMalloc((void**) &compArraySize_d, sizeof(unsigned int));
+            cudaMemcpy(compArraySize_d, &compArraySize, sizeof(unsigned int), cudaMemcpyHostToDevice);
         }
 
         //Global Entries Memory Allocation
@@ -311,14 +361,12 @@ int main(int argc, char *argv[]) {
         unsigned int * minimum_d;
         cudaMalloc((void**) &minimum_d, sizeof(unsigned int));
         cudaMemcpy(minimum_d, &minimum, sizeof(unsigned int), cudaMemcpyHostToDevice);
-        
-        unsigned int * compArraySize_d;
-        cudaMalloc((void**) &compArraySize_d, sizeof(unsigned int));
-        cudaMemcpy(compArraySize_d, &compArraySize, sizeof(unsigned int), cudaMemcpyHostToDevice);
 
         // Allocate counter for each block
         Counters* counters_d;
+        #if USE_COUNTERS
         cudaMalloc((void**)&counters_d, numBlocks*sizeof(Counters));
+        #endif
 
         unsigned int *k_d = NULL;
         unsigned int *kFound_d = NULL;
@@ -355,60 +403,17 @@ int main(int argc, char *argv[]) {
             cudaMemcpy(pathCounter_d, &pathCounter, sizeof(unsigned int), cudaMemcpyHostToDevice);
         }
 
+        // If useSharedMem
         int sharedMemNeeded = graph.vertexNum;
         if(graph.vertexNum > numThreadsPerBlock*2){
             sharedMemNeeded+=graph.vertexNum;
         } else {
             sharedMemNeeded+=numThreadsPerBlock*2;
         }
-        
         if (useShort) {
             sharedMemNeeded *= sizeof(short);
         } else {
             sharedMemNeeded *= sizeof(int);
-        }
-
-        size_t used_bytes = sharedMemUsedPerSM;
-        if(used_bytes < 8 *1024) {
-            used_bytes = 8 *1024;
-        } else if (used_bytes < 16 *1024) {
-            used_bytes = 16 *1024;
-        } else if (used_bytes < 32 *1024) {
-            used_bytes = 32 *1024;
-        } else if (used_bytes < 64 *1024) {
-            used_bytes = 64 *1024;
-        } else if (used_bytes < 100 *1024) {
-            used_bytes = 100 *1024;
-        } else if (used_bytes < 132 *1024) {
-            used_bytes = 132 *1024;
-        } else {
-            used_bytes = max_optin_bytes;
-        }
-
-        if (!config.useGlobalMemory) {
-
-            if (useShort) {
-                if (config.version == HYBRID && config.instance==PVC){
-                    cudaFuncSetAttribute(GlobalWorkListParameterized_shared_kernel_short, cudaFuncAttributeMaxDynamicSharedMemorySize, used_bytes);
-                } else if(config.version == HYBRID && config.instance==MVC) {
-                    cudaFuncSetAttribute(GlobalWorkList_shared_kernel_short, cudaFuncAttributeMaxDynamicSharedMemorySize, used_bytes);
-                } else if(config.version == STACK_ONLY && config.instance==PVC){
-                    cudaFuncSetAttribute(LocalStacksParameterized_shared_kernel_short, cudaFuncAttributeMaxDynamicSharedMemorySize, used_bytes);
-                } else if(config.version == STACK_ONLY && config.instance==MVC) {
-                    cudaFuncSetAttribute(LocalStacks_shared_kernel_short, cudaFuncAttributeMaxDynamicSharedMemorySize, used_bytes);
-                }
-                
-            } else {
-                if (config.version == HYBRID && config.instance==PVC){
-                    cudaFuncSetAttribute(GlobalWorkListParameterized_shared_kernel_int, cudaFuncAttributeMaxDynamicSharedMemorySize, used_bytes);
-                } else if(config.version == HYBRID && config.instance==MVC) {
-                    cudaFuncSetAttribute(GlobalWorkList_shared_kernel_int, cudaFuncAttributeMaxDynamicSharedMemorySize, used_bytes);
-                } else if(config.version == STACK_ONLY && config.instance==PVC){
-                    cudaFuncSetAttribute(LocalStacksParameterized_shared_kernel_int, cudaFuncAttributeMaxDynamicSharedMemorySize, used_bytes);
-                } else if(config.version == STACK_ONLY && config.instance==MVC) {
-                    cudaFuncSetAttribute(LocalStacks_shared_kernel_int, cudaFuncAttributeMaxDynamicSharedMemorySize, used_bytes);
-                }
-            }
         }
 
         cudaEvent_t start, stop;
@@ -421,24 +426,24 @@ int main(int argc, char *argv[]) {
 
             if (useShort) {
                 if (config.version == HYBRID && config.instance==PVC) {
-                GlobalWorkListParameterized_global_kernel_short <<< numBlocks , numThreadsPerBlock >>> (stacks_short_d, workList_short_d, graph_d, counters_d, first_to_dequeue_global_d, global_memory_short_d, k_d, kFound_d, NODES_PER_SM_d, compArray_d, compArraySize_d);
+                GlobalWorkListParameterized_global_kernel_short <<< numBlocks , numThreadsPerBlock >>> (stacks_short_d, workList_short_d, graph_d, counters_d, first_to_dequeue_global_d, global_memory_short_d, k_d, kFound_d, NODES_PER_SM_d, compArray_d, compArraySize_d, config.findBound);
                 } else if(config.version == HYBRID && config.instance==MVC) {
-                    GlobalWorkList_global_kernel_short <<< numBlocks , numThreadsPerBlock >>> (stacks_short_d, minimum_d, workList_short_d, graph_d, counters_d, first_to_dequeue_global_d, global_memory_short_d, NODES_PER_SM_d, compArray_d, compArraySize_d);
+                    GlobalWorkList_global_kernel_short <<< numBlocks , numThreadsPerBlock >>> (stacks_short_d, minimum_d, workList_short_d, graph_d, counters_d, first_to_dequeue_global_d, global_memory_short_d, NODES_PER_SM_d, compArray_d, compArraySize_d, config.findBound, numBranches_d, numBranchesFreq_d);
                 } else if(config.version == STACK_ONLY && config.instance==PVC) {
-                    LocalStacksParameterized_global_kernel_short <<< numBlocks , numThreadsPerBlock >>> (stacks_short_d, graph_d, global_memory_short_d, k_d, kFound_d, counters_d, pathCounter_d, NODES_PER_SM_d, config.startingDepth);
+                    LocalStacksParameterized_global_kernel_short <<< numBlocks , numThreadsPerBlock >>> (stacks_short_d, graph_d, global_memory_short_d, k_d, kFound_d, counters_d, pathCounter_d, NODES_PER_SM_d, config.startingDepth, config.findBound);
                 } else if(config.version == STACK_ONLY && config.instance==MVC) {
-                    LocalStacks_global_kernel_short <<< numBlocks , numThreadsPerBlock >>> (stacks_short_d, graph_d, minimum_d, global_memory_short_d, counters_d, pathCounter_d, NODES_PER_SM_d, config.startingDepth);
+                    LocalStacks_global_kernel_short <<< numBlocks , numThreadsPerBlock >>> (stacks_short_d, graph_d, minimum_d, global_memory_short_d, counters_d, pathCounter_d, NODES_PER_SM_d, config.startingDepth, config.findBound);
                 }
-            
+     
             } else {
                 if (config.version == HYBRID && config.instance==PVC){
-                GlobalWorkListParameterized_global_kernel_int <<< numBlocks , numThreadsPerBlock >>> (stacks_int_d, workList_int_d, graph_d, counters_d, first_to_dequeue_global_d, global_memory_int_d, k_d, kFound_d, NODES_PER_SM_d, compArray_d, compArraySize_d);
+                GlobalWorkListParameterized_global_kernel_int <<< numBlocks , numThreadsPerBlock >>> (stacks_int_d, workList_int_d, graph_d, counters_d, first_to_dequeue_global_d, global_memory_int_d, k_d, kFound_d, NODES_PER_SM_d, compArray_d, compArraySize_d, config.findBound);
                 } else if(config.version == HYBRID && config.instance==MVC) {
-                    GlobalWorkList_global_kernel_int <<< numBlocks , numThreadsPerBlock >>> (stacks_int_d, minimum_d, workList_int_d, graph_d, counters_d, first_to_dequeue_global_d, global_memory_int_d, NODES_PER_SM_d, compArray_d, compArraySize_d);
+                    GlobalWorkList_global_kernel_int <<< numBlocks , numThreadsPerBlock >>> (stacks_int_d, minimum_d, workList_int_d, graph_d, counters_d, first_to_dequeue_global_d, global_memory_int_d, NODES_PER_SM_d, compArray_d, compArraySize_d, config.findBound, numBranches_d, numBranchesFreq_d);
                 } else if(config.version == STACK_ONLY && config.instance==PVC){
-                    LocalStacksParameterized_global_kernel_int <<< numBlocks , numThreadsPerBlock >>> (stacks_int_d, graph_d, global_memory_int_d, k_d, kFound_d, counters_d, pathCounter_d, NODES_PER_SM_d, config.startingDepth);
+                    LocalStacksParameterized_global_kernel_int <<< numBlocks , numThreadsPerBlock >>> (stacks_int_d, graph_d, global_memory_int_d, k_d, kFound_d, counters_d, pathCounter_d, NODES_PER_SM_d, config.startingDepth, config.findBound);
                 } else if(config.version == STACK_ONLY && config.instance==MVC) {
-                    LocalStacks_global_kernel_int <<< numBlocks , numThreadsPerBlock >>> (stacks_int_d, graph_d, minimum_d, global_memory_int_d, counters_d, pathCounter_d, NODES_PER_SM_d, config.startingDepth);
+                    LocalStacks_global_kernel_int <<< numBlocks , numThreadsPerBlock >>> (stacks_int_d, graph_d, minimum_d, global_memory_int_d, counters_d, pathCounter_d, NODES_PER_SM_d, config.startingDepth, config.findBound);
                 }
             
             }
@@ -447,24 +452,32 @@ int main(int argc, char *argv[]) {
         
             if (useShort) {
                 if (config.version == HYBRID && config.instance==PVC){
-                GlobalWorkListParameterized_shared_kernel_short <<< numBlocks , numThreadsPerBlock, sharedMemNeeded >>> (stacks_short_d, workList_short_d, graph_d, counters_d, first_to_dequeue_global_d, k_d, kFound_d, NODES_PER_SM_d, compArray_d, compArraySize_d);
+                cudaFuncSetAttribute(GlobalWorkListParameterized_shared_kernel_short,cudaFuncAttributeMaxDynamicSharedMemorySize,sharedMemNeeded);
+                GlobalWorkListParameterized_shared_kernel_short <<< numBlocks , numThreadsPerBlock, sharedMemNeeded >>> (stacks_short_d, workList_short_d, graph_d, counters_d, first_to_dequeue_global_d, k_d, kFound_d, NODES_PER_SM_d, compArray_d, compArraySize_d, config.findBound);
                 } else if(config.version == HYBRID && config.instance==MVC) {
-                    GlobalWorkList_shared_kernel_short <<< numBlocks , numThreadsPerBlock, sharedMemNeeded >>> (stacks_short_d, minimum_d, workList_short_d, graph_d, counters_d, first_to_dequeue_global_d, NODES_PER_SM_d, compArray_d, compArraySize_d);
+                    cudaFuncSetAttribute(GlobalWorkList_shared_kernel_short,cudaFuncAttributeMaxDynamicSharedMemorySize,sharedMemNeeded);
+                    GlobalWorkList_shared_kernel_short <<< numBlocks , numThreadsPerBlock, sharedMemNeeded >>> (stacks_short_d, minimum_d, workList_short_d, graph_d, counters_d, first_to_dequeue_global_d, NODES_PER_SM_d, compArray_d, compArraySize_d, config.findBound, numBranches_d, numBranchesFreq_d);
                 } else if(config.version == STACK_ONLY && config.instance==PVC){
-                    LocalStacksParameterized_shared_kernel_short <<< numBlocks , numThreadsPerBlock, sharedMemNeeded >>> (stacks_short_d, graph_d, k_d, kFound_d, counters_d, pathCounter_d, NODES_PER_SM_d, config.startingDepth);
+                    cudaFuncSetAttribute(LocalStacksParameterized_shared_kernel_short,cudaFuncAttributeMaxDynamicSharedMemorySize,sharedMemNeeded);
+                    LocalStacksParameterized_shared_kernel_short <<< numBlocks , numThreadsPerBlock, sharedMemNeeded >>> (stacks_short_d, graph_d, k_d, kFound_d, counters_d, pathCounter_d, NODES_PER_SM_d, config.startingDepth, config.findBound);
                 } else if(config.version == STACK_ONLY && config.instance==MVC) {
-                    LocalStacks_shared_kernel_short <<< numBlocks , numThreadsPerBlock, sharedMemNeeded >>> (stacks_short_d, graph_d, minimum_d, counters_d, pathCounter_d, NODES_PER_SM_d, config.startingDepth);
+                    cudaFuncSetAttribute(LocalStacks_shared_kernel_short,cudaFuncAttributeMaxDynamicSharedMemorySize,sharedMemNeeded);
+                    LocalStacks_shared_kernel_short <<< numBlocks , numThreadsPerBlock, sharedMemNeeded >>> (stacks_short_d, graph_d, minimum_d, counters_d, pathCounter_d, NODES_PER_SM_d, config.startingDepth, config.findBound);
                 }
             
             } else {
                 if (config.version == HYBRID && config.instance==PVC){
-                GlobalWorkListParameterized_shared_kernel_int <<< numBlocks , numThreadsPerBlock, sharedMemNeeded >>> (stacks_int_d, workList_int_d, graph_d, counters_d, first_to_dequeue_global_d, k_d, kFound_d, NODES_PER_SM_d, compArray_d, compArraySize_d);
+                cudaFuncSetAttribute(GlobalWorkListParameterized_shared_kernel_int,cudaFuncAttributeMaxDynamicSharedMemorySize,sharedMemNeeded);
+                GlobalWorkListParameterized_shared_kernel_int <<< numBlocks , numThreadsPerBlock, sharedMemNeeded >>> (stacks_int_d, workList_int_d, graph_d, counters_d, first_to_dequeue_global_d, k_d, kFound_d, NODES_PER_SM_d, compArray_d, compArraySize_d, config.findBound);
                 } else if(config.version == HYBRID && config.instance==MVC) {
-                    GlobalWorkList_shared_kernel_int <<< numBlocks , numThreadsPerBlock, sharedMemNeeded >>> (stacks_int_d, minimum_d, workList_int_d, graph_d, counters_d, first_to_dequeue_global_d, NODES_PER_SM_d, compArray_d, compArraySize_d);
+                    cudaFuncSetAttribute(GlobalWorkList_shared_kernel_int,cudaFuncAttributeMaxDynamicSharedMemorySize,sharedMemNeeded);
+                    GlobalWorkList_shared_kernel_int <<< numBlocks , numThreadsPerBlock, sharedMemNeeded >>> (stacks_int_d, minimum_d, workList_int_d, graph_d, counters_d, first_to_dequeue_global_d, NODES_PER_SM_d, compArray_d, compArraySize_d, config.findBound, numBranches_d, numBranchesFreq_d);
                 } else if(config.version == STACK_ONLY && config.instance==PVC){
-                    LocalStacksParameterized_shared_kernel_int <<< numBlocks , numThreadsPerBlock, sharedMemNeeded >>> (stacks_int_d, graph_d, k_d, kFound_d, counters_d, pathCounter_d, NODES_PER_SM_d, config.startingDepth);
+                    cudaFuncSetAttribute(LocalStacksParameterized_shared_kernel_int,cudaFuncAttributeMaxDynamicSharedMemorySize,sharedMemNeeded);
+                    LocalStacksParameterized_shared_kernel_int <<< numBlocks , numThreadsPerBlock, sharedMemNeeded >>> (stacks_int_d, graph_d, k_d, kFound_d, counters_d, pathCounter_d, NODES_PER_SM_d, config.startingDepth, config.findBound);
                 } else if(config.version == STACK_ONLY && config.instance==MVC) {
-                    LocalStacks_shared_kernel_int <<< numBlocks , numThreadsPerBlock, sharedMemNeeded >>> (stacks_int_d, graph_d, minimum_d, counters_d, pathCounter_d, NODES_PER_SM_d, config.startingDepth);
+                    cudaFuncSetAttribute(LocalStacks_shared_kernel_int,cudaFuncAttributeMaxDynamicSharedMemorySize,sharedMemNeeded);
+                    LocalStacks_shared_kernel_int <<< numBlocks , numThreadsPerBlock, sharedMemNeeded >>> (stacks_int_d, graph_d, minimum_d, counters_d, pathCounter_d, NODES_PER_SM_d, config.startingDepth, config.findBound);
                 }
             }
 
@@ -510,10 +523,20 @@ int main(int argc, char *argv[]) {
         }
 
         #if USE_COUNTERS
-        printCountersInFile(config,counters_d,numBlocks);
+        printCountersInFile(config,counters_d,numBlocks,shrink_milliseconds,milliseconds);
         printNodesPerSM(config,NODES_PER_SM_d,numOfMultiProcessors);
         free(NODES_PER_SM);
         cudaFree(NODES_PER_SM_d);
+        cudaFree(counters_d);
+        #endif
+
+        #if COUNT_BRANCHING_ON_COMPONENTS
+        cudaMemcpy(numBranchesFreq_h, numBranchesFreq_d, sizeof(unsigned int)*graph.vertexNum, cudaMemcpyDeviceToHost);
+        cudaMemcpy(&numBranches_h, numBranches_d, sizeof(unsigned int), cudaMemcpyDeviceToHost);
+        printNumBranchesInFile(config, numBranches_h, numBranchesFreq_h, graph.vertexNum);
+        cudaFree(numBranches_d);
+        cudaFree(numBranchesFreq_d);
+        free(numBranchesFreq_h);
         #endif
 
         if(config.instance == PVC) {
@@ -522,8 +545,6 @@ int main(int argc, char *argv[]) {
         }
         graph.del();
         cudaFree(minimum_d);
-        cudaFree(compArraySize_d);
-        cudaFree(counters_d);
         cudaFreeGraph(graph_d);
 
         if (useShort) {
@@ -534,6 +555,7 @@ int main(int argc, char *argv[]) {
 
         if(config.version == HYBRID) {
             cudaFreeCompArray(compArray_d);
+            cudaFree(compArraySize_d);
             cudaFree(first_to_dequeue_global_d);
             if (useShort) {
                 cudaFreeWorkList(workList_short_d);
@@ -555,12 +577,12 @@ int main(int argc, char *argv[]) {
 
     if(config.instance == PVC) {
         if(kFound) {
-            printf("\nMinimum is less than or equal to K: %u\n\n",config.k);
+            printf("Minimum is less than or equal to K: %u\n\n",config.k);
         } else {
-            printf("\nMinimum is greater than K: %u\n\n",config.k);
+            printf("Minimum is greater than K: %u\n\n",config.k);
         }
     } else {
-        printf("\nSize of minimum vertex cover: %u\n\n", minimum);
+        printf("Size of minimum vertex cover: %u\n\n", minimum);
     }
 
     return 0;
